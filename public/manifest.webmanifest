@@ -1,0 +1,18 @@
+{
+  "name": "Дневник жидкости и мочеиспусканий",
+  "short_name": "Дневник",
+  "description": "Локальный дневник наблюдений без аккаунта и сервера.",
+  "start_url": "/fluid-void-diary/",
+  "scope": "/fluid-void-diary/",
+  "display": "standalone",
+  "background_color": "#edf8f8",
+  "theme_color": "#edf8f8",
+  "icons": [
+    {
+      "src": "/fluid-void-diary/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Дневник">
+  <rect width="192" height="192" rx="42" fill="#0f766e"/>
+  <path d="M96 34c22 29 38 54 38 78 0 24-16 44-38 44s-38-20-38-44c0-24 16-49 38-78Z" fill="#dff7f3"/>
+  <path d="M83 83c-6 11-9 21-9 31 0 14 9 25 22 25" fill="none" stroke="#0f766e" stroke-width="10" stroke-linecap="round"/>
+</svg>
