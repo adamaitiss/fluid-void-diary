@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173';
+const useLocalServer = !process.env.PLAYWRIGHT_BASE_URL;
+
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.e2e.ts',
@@ -8,7 +11,7 @@ export default defineConfig({
     timeout: 5_000,
   },
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
@@ -27,10 +30,12 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: 'npm run dev -- --port 5173',
-    url: 'http://127.0.0.1:5173/fluid-void-diary/',
-    reuseExistingServer: true,
-    timeout: 20_000,
-  },
+  webServer: useLocalServer
+    ? {
+        command: 'npm run dev -- --port 5173',
+        url: 'http://127.0.0.1:5173/fluid-void-diary/',
+        reuseExistingServer: true,
+        timeout: 20_000,
+      }
+    : undefined,
 });
