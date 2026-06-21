@@ -27,7 +27,20 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run e2e
       - run: npm run build
+      - name: Start production preview
+        run: |
+          npm run preview -- --port 4173 > /tmp/fluid-void-preview.log 2>&1 &
+          for i in {1..30}; do
+            curl -fsS http://127.0.0.1:4173/fluid-void-diary/ && exit 0
+            sleep 1
+          done
+          cat /tmp/fluid-void-preview.log
+          exit 1
+      - run: npm run e2e:preview
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

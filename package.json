@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "e2e": "playwright test",
+    "e2e:preview": "PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173 playwright test",
     "e2e:live": "PLAYWRIGHT_BASE_URL=https://adamaitiss.github.io playwright test"
   },
   "dependencies": {

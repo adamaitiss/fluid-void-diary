@@ -23,7 +23,7 @@ export default defineConfig({
     {
       name: 'iphone-se',
       use: {
-        browserName: 'chromium',
+        browserName: 'webkit',
         viewport: { width: 320, height: 568 },
         isMobile: true,
         hasTouch: true,

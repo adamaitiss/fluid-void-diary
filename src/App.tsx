@@ -18,25 +18,23 @@ import {
 } from 'lucide-react';
 import {
   addDays,
-  dateTimeLocalToIso,
-  dateTimeLocalValue,
+  captureDateTimeLocal,
+  eventDateTimeLocalValue,
   formatDateLong,
   formatDateShort,
-  formatTime,
+  getEventLocalDate,
+  isValidTimeString,
   startDateForPreset,
   todayDate,
-  toLocalDate,
 } from './dateUtils';
 import {
-  buildFluidCsv,
+  buildDiaryCsv,
   buildPrintableHtml,
   buildReport,
-  buildReviewsCsv,
-  buildVoidCsv,
   describeDiscomfortLocations,
   describeFluid,
-  describeReview,
   describeVoid,
+  formatEventTime,
   formatDuration,
   getDaySummary,
   isSymptomVoid,
@@ -82,6 +80,7 @@ type SheetState =
 
 const drinkTypes = Object.keys(DRINK_LABELS) as DrinkType[];
 const volumeKinds = Object.keys(VOLUME_KIND_LABELS) as VoidVolumeKind[];
+const estimatedVolumeKinds = volumeKinds.filter((kind) => kind !== 'measured');
 const exerciseLevels = Object.keys(EXERCISE_LABELS) as ExerciseLevel[];
 const bowelStatuses = Object.keys(BOWEL_LABELS) as BowelStatus[];
 const discomfortLocations = Object.keys(DISCOMFORT_LABELS) as DiscomfortLocation[];
@@ -97,6 +96,7 @@ function App() {
   const [status, setStatus] = useState<string>();
   const [error, setError] = useState<string>();
   const [isLoading, setIsLoading] = useState(true);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [periodMode, setPeriodMode] = useState<PeriodMode>('7');
   const [customStart, setCustomStart] = useState(startDateForPreset(7));
@@ -111,7 +111,10 @@ function App() {
         setVoids(loadedVoids);
         setReviews(loadedReviews);
       })
-      .catch(() => setError('Не удалось загрузить локальные данные'))
+      .catch(() => {
+        setStorageUnavailable(true);
+        setError('Локальное хранилище недоступно');
+      })
       .finally(() => isMounted && setIsLoading(false));
     return () => {
       isMounted = false;
@@ -135,6 +138,7 @@ function App() {
     () => buildReport(period.start, period.end, fluids, voids, reviews, settings),
     [period.start, period.end, fluids, voids, reviews, settings],
   );
+  const periodValid = period.start <= period.end;
 
   function calmStatus(message: string) {
     setError(undefined);
@@ -153,6 +157,9 @@ function App() {
     const event: FluidEvent = {
       id: sheet?.kind === 'fluid' && sheet.event ? sheet.event.id : createId(),
       timestamp: input.timestamp,
+      localDate: input.localDate,
+      localTime: input.localTime,
+      timezoneOffsetMinutes: input.timezoneOffsetMinutes,
       volumeMl: input.volumeMl,
       drinkType: input.drinkType,
       hasCaffeine: input.hasCaffeine,
@@ -166,10 +173,8 @@ function App() {
       await saveFluidEvent(event);
       const next = replaceById(fluids, event);
       setFluids(next);
-      const nextSettings = { ...settings, lastFluidVolumeMl: input.volumeMl };
-      saveSettings(nextSettings);
-      setSettings(nextSettings);
-      setSelectedDate(toLocalDate(event.timestamp));
+      saveSettingsBestEffort({ ...settings, lastFluidVolumeMl: input.volumeMl }, setSettings);
+      setSelectedDate(getEventLocalDate(event));
       setSheet(undefined);
       calmStatus('Запись сохранена');
     } catch {
@@ -183,7 +188,10 @@ function App() {
     const event: VoidEvent = {
       id: sheet?.kind === 'void' && sheet.event ? sheet.event.id : createId(),
       timestamp: input.timestamp,
-      volumeKind: volumeMl ? 'measured' : input.volumeKind,
+      localDate: input.localDate,
+      localTime: input.localTime,
+      timezoneOffsetMinutes: input.timezoneOffsetMinutes,
+      volumeKind: volumeMl ? 'measured' : input.volumeKind === 'measured' ? 'not_measured' : input.volumeKind,
       volumeMl,
       urgency0to5: input.urgency0to5,
       incompleteEmptying: input.incompleteEmptying,
@@ -202,7 +210,7 @@ function App() {
     try {
       await saveVoidEvent(event);
       setVoids(replaceById(voids, event));
-      setSelectedDate(toLocalDate(event.timestamp));
+      setSelectedDate(getEventLocalDate(event));
       setSheet(undefined);
       calmStatus('Запись сохранена');
     } catch {
@@ -215,6 +223,8 @@ function App() {
     const review: DailyReview = {
       date: input.date,
       sleepHours: input.sleepHours,
+      sleepStartTime: input.sleepStartTime,
+      sleepEndTime: input.sleepEndTime,
       stress0to10: input.stress0to10,
       sittingHours: input.sittingHours,
       exerciseLevel: input.exerciseLevel,
@@ -287,6 +297,10 @@ function App() {
   }
 
   function exportDoctorSummary() {
+    if (!periodValid) {
+      calmError('Проверьте период отчета');
+      return;
+    }
     if (!confirmExport()) return;
     downloadFile(
       `doctor-summary-${period.start}_to_${period.end}.html`,
@@ -295,31 +309,32 @@ function App() {
     );
   }
 
-  function exportCsv() {
+  async function exportCsv() {
+    if (!periodValid) {
+      calmError('Проверьте период отчета');
+      return;
+    }
     if (!confirmExport()) return;
     const inPeriod = <T extends { timestamp: string }>(event: T) => {
-      const date = toLocalDate(event.timestamp);
+      const date = getEventLocalDate(event);
       return date >= period.start && date <= period.end;
     };
-    downloadFile(
-      `fluid-events-${period.start}_to_${period.end}.csv`,
-      buildFluidCsv(fluids.filter(inPeriod)),
-      'text/csv;charset=utf-8',
-    );
-    downloadFile(
-      `void-events-${period.start}_to_${period.end}.csv`,
-      buildVoidCsv(voids.filter(inPeriod)),
-      'text/csv;charset=utf-8',
-    );
-    downloadFile(
-      `daily-reviews-${period.start}_to_${period.end}.csv`,
-      buildReviewsCsv(reviews.filter((review) => review.date >= period.start && review.date <= period.end)),
+    await shareOrDownloadFile(
+      `diary-export-${period.start}_to_${period.end}.csv`,
+      withUtf8Bom(
+        buildDiaryCsv(
+          fluids.filter(inPeriod),
+          voids.filter(inPeriod),
+          reviews.filter((review) => review.date >= period.start && review.date <= period.end),
+        ),
+      ),
       'text/csv;charset=utf-8',
     );
   }
 
   const content = (() => {
     if (isLoading) return <LoadingState />;
+    if (storageUnavailable) return <StorageUnavailableState onRetry={() => window.location.reload()} />;
     if (tab === 'today') {
       return (
         <TodayView
@@ -350,6 +365,7 @@ function App() {
           setCustomStart={setCustomStart}
           setCustomEnd={setCustomEnd}
           report={report}
+          periodValid={periodValid}
           onExportSummary={exportDoctorSummary}
           onExportCsv={exportCsv}
         />
@@ -358,6 +374,7 @@ function App() {
     return (
       <SettingsView
         settings={settings}
+        canExport={periodValid}
         onSave={handleSaveSettings}
         onExportSummary={exportDoctorSummary}
         onExportCsv={exportCsv}
@@ -455,10 +472,10 @@ function TodayView({
     () =>
       [
         ...fluids
-          .filter((event) => toLocalDate(event.timestamp) === date)
+          .filter((event) => getEventLocalDate(event) === date)
           .map((event) => ({ type: 'fluid' as const, event, timestamp: event.timestamp })),
         ...voids
-          .filter((event) => toLocalDate(event.timestamp) === date)
+          .filter((event) => getEventLocalDate(event) === date)
           .map((event) => ({ type: 'void' as const, event, timestamp: event.timestamp })),
       ].sort((left, right) => right.timestamp.localeCompare(left.timestamp)),
     [date, fluids, voids],
@@ -491,6 +508,19 @@ function TodayView({
           label="Интервал"
           value={summary.averageVoidIntervalMinutes ? formatDuration(summary.averageVoidIntervalMinutes) : 'нет данных'}
         />
+      </div>
+
+      <div className="last-event-row">
+        <span>
+          Последняя жидкость:{' '}
+          <strong>
+            {summary.lastFluid ? `${formatEventTime(summary.lastFluid)} · ${summary.lastFluid.volumeMl} мл` : 'нет'}
+          </strong>
+        </span>
+        <span>
+          Последнее мочеиспускание:{' '}
+          <strong>{summary.lastVoid ? `${formatEventTime(summary.lastVoid)} · ${describeVoid(summary.lastVoid)}` : 'нет'}</strong>
+        </span>
       </div>
 
       <div className="quick-actions" aria-label="Быстрые действия">
@@ -534,7 +564,7 @@ function TodayView({
                 <TimelineRow
                   key={`fluid-${item.event.id}`}
                   icon={<Droplets />}
-                  time={formatTime(item.event.timestamp)}
+                  time={formatEventTime(item.event)}
                   title="Жидкость"
                   detail={describeFluid(item.event)}
                   note={item.event.note}
@@ -545,7 +575,7 @@ function TodayView({
                 <TimelineRow
                   key={`void-${item.event.id}`}
                   icon={<Waves />}
-                  time={formatTime(item.event.timestamp)}
+                  time={formatEventTime(item.event)}
                   title="Мочеиспускание"
                   detail={describeVoid(item.event)}
                   note={[describeDiscomfortLocations(item.event), item.event.note].filter(Boolean).join(' · ')}
@@ -570,6 +600,7 @@ interface WeekViewProps {
   setCustomStart: (date: string) => void;
   setCustomEnd: (date: string) => void;
   report: ReturnType<typeof buildReport>;
+  periodValid: boolean;
   onExportSummary: () => void;
   onExportCsv: () => void;
 }
@@ -582,11 +613,12 @@ function WeekView({
   setCustomStart,
   setCustomEnd,
   report,
+  periodValid,
   onExportSummary,
   onExportCsv,
 }: WeekViewProps) {
   const maxVoids = Math.max(1, ...report.days.map((day) => day.voidCount));
-  const invalidCustom = mode === 'custom' && customStart > customEnd;
+  const invalidCustom = mode === 'custom' && !periodValid;
 
   return (
     <section className="screen">
@@ -683,7 +715,10 @@ function WeekView({
                   <div className="day-row" key={day.date}>
                     <div>
                       <strong>{formatDateShort(day.date)}</strong>
-                      <span>{day.hasData ? `${day.voidCount} моч., ${day.fluidMl} мл` : 'нет данных'}</span>
+                      <span>
+                        {day.hasData ? `${day.voidCount} моч., ${day.fluidMl} мл` : 'нет данных'} ·{' '}
+                        {day.hasReview ? 'обзор заполнен' : 'без обзора'}
+                      </span>
                     </div>
                     <div className="flag-wrap">
                       {flags.length ? flags.map((flag) => <span key={flag}>{flag}</span>) : <em>без факторов</em>}
@@ -718,13 +753,14 @@ function WeekView({
 
 interface SettingsViewProps {
   settings: Settings;
+  canExport: boolean;
   onSave: (settings: Settings) => void;
   onExportSummary: () => void;
   onExportCsv: () => void;
   onClear: () => void;
 }
 
-function SettingsView({ settings, onSave, onExportSummary, onExportCsv, onClear }: SettingsViewProps) {
+function SettingsView({ settings, canExport, onSave, onExportSummary, onExportCsv, onClear }: SettingsViewProps) {
   const [quickVolumes, setQuickVolumes] = useState(settings.fluidQuickVolumesMl.join(', '));
   const [nightStart, setNightStart] = useState(settings.nightWindowStart);
   const [nightEnd, setNightEnd] = useState(settings.nightWindowEnd);
@@ -738,18 +774,31 @@ function SettingsView({ settings, onSave, onExportSummary, onExportCsv, onClear 
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const volumes = quickVolumes
+    const volumeInputs = quickVolumes
       .split(',')
-      .map((item) => Number(item.trim()))
-      .filter((item) => Number.isFinite(item) && item > 0);
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const volumes = volumeInputs.map((item) => Number(item.replace(',', '.')));
     if (volumes.length === 0) {
       setError('Введите хотя бы один быстрый объем');
+      return;
+    }
+    if (volumes.some((item) => !Number.isFinite(item) || item < 1)) {
+      setError('Быстрые объемы должны быть числами от 1 мл');
+      return;
+    }
+    if (!isValidTimeString(nightStart) || !isValidTimeString(nightEnd)) {
+      setError('Проверьте ночное окно');
+      return;
+    }
+    if (nightStart === nightEnd) {
+      setError('Ночное окно не должно быть пустым');
       return;
     }
     setError(undefined);
     onSave({
       ...settings,
-      fluidQuickVolumesMl: [...new Set(volumes)].slice(0, 6),
+      fluidQuickVolumesMl: [...new Set(volumes.map((volume) => Math.round(volume)))].slice(0, 6),
       nightWindowStart: nightStart,
       nightWindowEnd: nightEnd,
     });
@@ -792,11 +841,11 @@ function SettingsView({ settings, onSave, onExportSummary, onExportCsv, onClear 
           Перед экспортом проверьте заметки: они могут содержать личную информацию, если вы сами ее добавили.
         </p>
         <div className="export-actions">
-          <button className="secondary-button" type="button" onClick={onExportSummary}>
+          <button className="secondary-button" type="button" onClick={onExportSummary} disabled={!canExport}>
             <FileText size={18} />
             Сводка HTML
           </button>
-          <button className="secondary-button" type="button" onClick={onExportCsv}>
+          <button className="secondary-button" type="button" onClick={onExportCsv} disabled={!canExport}>
             <Download size={18} />
             CSV
           </button>
@@ -823,7 +872,10 @@ function SettingsView({ settings, onSave, onExportSummary, onExportCsv, onClear 
   );
 }
 
-type FluidFormValue = Pick<FluidEvent, 'timestamp' | 'volumeMl' | 'drinkType' | 'hasCaffeine' | 'hasAlcohol'> & {
+type CapturedLocalTimestamp = ReturnType<typeof captureDateTimeLocal>;
+
+type FluidFormValue = CapturedLocalTimestamp &
+  Pick<FluidEvent, 'volumeMl' | 'drinkType' | 'hasCaffeine' | 'hasAlcohol'> & {
   note: string;
 };
 
@@ -836,7 +888,9 @@ function FluidForm({
   settings: Settings;
   onSubmit: (value: FluidFormValue) => void;
 }) {
-  const [timestamp, setTimestamp] = useState(dateTimeLocalValue(event?.timestamp ?? new Date().toISOString()));
+  const [timestamp, setTimestamp] = useState(
+    event ? eventDateTimeLocalValue(event) : eventDateTimeLocalValue({ timestamp: new Date().toISOString() }),
+  );
   const [volumeMl, setVolumeMl] = useState(String(event?.volumeMl ?? settings.lastFluidVolumeMl ?? ''));
   const [drinkType, setDrinkType] = useState<DrinkType>(event?.drinkType ?? 'water');
   const [hasCaffeine, setHasCaffeine] = useState(Boolean(event?.hasCaffeine));
@@ -864,7 +918,7 @@ function FluidForm({
     }
     setError(undefined);
     onSubmit({
-      timestamp: dateTimeLocalToIso(timestamp),
+      ...captureDateTimeLocal(timestamp),
       volumeMl: Math.round(volume),
       drinkType,
       hasCaffeine,
@@ -926,7 +980,8 @@ function FluidForm({
   );
 }
 
-type VoidFormValue = Pick<
+type VoidFormValue = CapturedLocalTimestamp &
+  Pick<
   VoidEvent,
   | 'timestamp'
   | 'volumeKind'
@@ -945,7 +1000,9 @@ type VoidFormValue = Pick<
 };
 
 function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: VoidFormValue) => void }) {
-  const [timestamp, setTimestamp] = useState(dateTimeLocalValue(event?.timestamp ?? new Date().toISOString()));
+  const [timestamp, setTimestamp] = useState(
+    event ? eventDateTimeLocalValue(event) : eventDateTimeLocalValue({ timestamp: new Date().toISOString() }),
+  );
   const [volumeKind, setVolumeKind] = useState<VoidVolumeKind>(event?.volumeKind ?? 'not_measured');
   const [volumeMl, setVolumeMl] = useState(event?.volumeMl ? String(event.volumeMl) : '');
   const [urgency, setUrgency] = useState(event?.urgency0to5 ?? 0);
@@ -984,7 +1041,7 @@ function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: Vo
     }
     setError(undefined);
     onSubmit({
-      timestamp: dateTimeLocalToIso(timestamp),
+      ...captureDateTimeLocal(timestamp),
       volumeKind,
       volumeMl: exactVolume ? Math.round(exactVolume) : undefined,
       urgency0to5: urgency,
@@ -1016,7 +1073,7 @@ function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: Vo
       <div>
         <span className="field-label">Объем</span>
         <div className="choice-grid volume-kind">
-          {volumeKinds.map((kind) => (
+          {estimatedVolumeKinds.map((kind) => (
             <button
               className={volumeKind === kind ? 'selected' : ''}
               key={kind}
@@ -1134,6 +1191,8 @@ function ReviewForm({
 }) {
   const [reviewDate, setReviewDate] = useState(review?.date ?? date);
   const [sleepHours, setSleepHours] = useState(valueToInput(review?.sleepHours));
+  const [sleepStartTime, setSleepStartTime] = useState(review?.sleepStartTime ?? '');
+  const [sleepEndTime, setSleepEndTime] = useState(review?.sleepEndTime ?? '');
   const [stress, setStress] = useState(valueToInput(review?.stress0to10));
   const [sittingHours, setSittingHours] = useState(valueToInput(review?.sittingHours));
   const [exerciseLevel, setExerciseLevel] = useState<ExerciseLevel | undefined>(review?.exerciseLevel);
@@ -1147,28 +1206,63 @@ function ReviewForm({
 
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault();
-    const parsedSleep = parseOptionalNumber(sleepHours);
-    const parsedStress = parseOptionalNumber(stress);
-    const parsedSitting = parseOptionalNumber(sittingHours);
+    const parsedSleep = parseOptionalDecimal(sleepHours);
+    const parsedStress = parseOptionalInteger(stress);
+    const parsedSitting = parseOptionalDecimal(sittingHours);
+    const normalizedSleepStart = sleepStartTime.trim() || undefined;
+    const normalizedSleepEnd = sleepEndTime.trim() || undefined;
 
-    if (parsedSleep !== undefined && (parsedSleep < 0 || parsedSleep > 24)) {
+    if (!reviewDate) {
+      setError('Выберите день');
+      return;
+    }
+    if (parsedSleep.invalid) {
       setError('Проверьте часы сна');
       return;
     }
-    if (parsedStress !== undefined && (parsedStress < 0 || parsedStress > 10)) {
+    if (parsedSleep.value !== undefined && (parsedSleep.value < 0 || parsedSleep.value > 24)) {
+      setError('Проверьте часы сна');
+      return;
+    }
+    if (Boolean(normalizedSleepStart) !== Boolean(normalizedSleepEnd)) {
+      setError('Укажите оба времени сна');
+      return;
+    }
+    if (
+      (normalizedSleepStart && !isValidTimeString(normalizedSleepStart)) ||
+      (normalizedSleepEnd && !isValidTimeString(normalizedSleepEnd))
+    ) {
+      setError('Проверьте время сна');
+      return;
+    }
+    if (normalizedSleepStart && normalizedSleepStart === normalizedSleepEnd) {
+      setError('Время сна не должно быть пустым');
+      return;
+    }
+    if (parsedStress.invalid) {
+      setError('Стресс должен быть целым числом 0-10');
+      return;
+    }
+    if (parsedStress.value !== undefined && (parsedStress.value < 0 || parsedStress.value > 10)) {
       setError('Стресс должен быть 0-10');
       return;
     }
-    if (parsedSitting !== undefined && parsedSitting < 0) {
+    if (parsedSitting.invalid) {
+      setError('Проверьте часы сидения');
+      return;
+    }
+    if (parsedSitting.value !== undefined && parsedSitting.value < 0) {
       setError('Проверьте часы сидения');
       return;
     }
     setError(undefined);
     onSubmit({
       date: reviewDate,
-      sleepHours: parsedSleep,
-      stress0to10: parsedStress,
-      sittingHours: parsedSitting,
+      sleepHours: parsedSleep.value,
+      sleepStartTime: normalizedSleepStart,
+      sleepEndTime: normalizedSleepEnd,
+      stress0to10: parsedStress.value,
+      sittingHours: parsedSitting.value,
       exerciseLevel,
       bowelStatus,
       straining,
@@ -1193,6 +1287,16 @@ function ReviewForm({
         <label>
           Стресс 0-10
           <input inputMode="numeric" value={stress} onChange={(event) => setStress(event.target.value)} />
+        </label>
+      </div>
+      <div className="form-pair">
+        <label>
+          Сон с
+          <input type="time" value={sleepStartTime} onChange={(event) => setSleepStartTime(event.target.value)} />
+        </label>
+        <label>
+          Сон до
+          <input type="time" value={sleepEndTime} onChange={(event) => setSleepEndTime(event.target.value)} />
         </label>
       </div>
       <label>
@@ -1270,6 +1374,7 @@ function BottomNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => 
           key={item.id}
           type="button"
           onClick={() => onChange(item.id)}
+          aria-current={active === item.id ? 'page' : undefined}
         >
           {item.icon}
           <span>{item.label}</span>
@@ -1362,6 +1467,21 @@ function LoadingState() {
   );
 }
 
+function StorageUnavailableState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <section className="screen">
+      <div className="empty-state">
+        <Trash2 size={24} />
+        <strong>Локальное хранилище недоступно</strong>
+        <p>Проверьте режим приватного просмотра, место на устройстве или разрешения сайта.</p>
+        <button className="small-button" type="button" onClick={onRetry}>
+          Повторить
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label={title}>
@@ -1407,7 +1527,7 @@ function Disclosure({
 }) {
   return (
     <section className="disclosure">
-      <button type="button" onClick={() => onToggle(!open)}>
+      <button type="button" onClick={() => onToggle(!open)} aria-expanded={open}>
         <span>{title}</span>
         <ChevronRight className={open ? 'rotated' : ''} size={18} />
       </button>
@@ -1426,7 +1546,12 @@ function Toggle({
   label: string;
 }) {
   return (
-    <button className={`toggle ${checked ? 'checked' : ''}`} type="button" onClick={() => onChange(!checked)}>
+    <button
+      className={`toggle ${checked ? 'checked' : ''}`}
+      type="button"
+      onClick={() => onChange(!checked)}
+      aria-pressed={checked}
+    >
       <span>{label}</span>
       <span className="toggle-control">{checked && <Check size={15} />}</span>
     </button>
@@ -1437,8 +1562,29 @@ function confirmExport(): boolean {
   return window.confirm('Экспорт может содержать ваши заметки. Проверьте, нет ли в них личной информации.');
 }
 
-function downloadFile(filename: string, content: string, type: string) {
+async function shareOrDownloadFile(filename: string, content: string, type: string): Promise<void> {
   const blob = new Blob([content], { type });
+
+  if ('File' in window && navigator.canShare && navigator.share) {
+    const file = new File([blob], filename, { type });
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: filename });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+      }
+    }
+  }
+
+  downloadBlob(filename, blob);
+}
+
+function downloadFile(filename: string, content: string, type: string) {
+  downloadBlob(filename, new Blob([content], { type }));
+}
+
+function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -1447,6 +1593,19 @@ function downloadFile(filename: string, content: string, type: string) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+function withUtf8Bom(content: string): string {
+  return `\uFEFF${content}`;
+}
+
+function saveSettingsBestEffort(nextSettings: Settings, setSettings: (settings: Settings) => void) {
+  setSettings(nextSettings);
+  try {
+    saveSettings(nextSettings);
+  } catch {
+    // The primary diary entry was already saved; a failed shortcut preference should not invite duplicate retries.
+  }
 }
 
 function replaceById<T extends { id: string }>(items: T[], item: T): T[] {
@@ -1465,10 +1624,17 @@ function createId(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function parseOptionalNumber(value: string): number | undefined {
-  if (!value.trim()) return undefined;
-  const parsed = Number(value.replace(',', '.'));
-  return Number.isFinite(parsed) ? parsed : undefined;
+function parseOptionalDecimal(value: string): { value?: number; invalid: boolean } {
+  const trimmed = value.trim();
+  if (!trimmed) return { invalid: false };
+  const parsed = Number(trimmed.replace(',', '.'));
+  return Number.isFinite(parsed) ? { value: parsed, invalid: false } : { invalid: true };
+}
+
+function parseOptionalInteger(value: string): { value?: number; invalid: boolean } {
+  const parsed = parseOptionalDecimal(value);
+  if (parsed.invalid || parsed.value === undefined) return parsed;
+  return Number.isInteger(parsed.value) ? parsed : { invalid: true };
 }
 
 function valueToInput(value: number | undefined): string {

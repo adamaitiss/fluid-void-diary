@@ -11,7 +11,7 @@ let dbPromise: Promise<IDBDatabase> | undefined;
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
 
-  dbPromise = new Promise((resolve, reject) => {
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     request.onupgradeneeded = () => {
@@ -29,8 +29,17 @@ function openDb(): Promise<IDBDatabase> {
       }
     };
 
+    request.onblocked = () => reject(new Error('Database upgrade is blocked'));
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
+  });
+
+  dbPromise = promise.catch((error) => {
+    dbPromise = undefined;
+    throw error;
   });
 
   return dbPromise;
@@ -132,5 +141,9 @@ export async function clearAllDiaryData(): Promise<void> {
   transaction.objectStore('voidEvents').clear();
   transaction.objectStore('dailyReviews').clear();
   await transactionDone(transaction);
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+  } catch {
+    // Diary data has been cleared; settings will fall back to defaults on the next load if storage is unavailable.
+  }
 }

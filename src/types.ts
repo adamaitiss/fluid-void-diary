@@ -11,6 +11,9 @@ export type DiscomfortLocation = 'perineum' | 'suprapubic' | 'penis' | 'testicle
 export interface FluidEvent {
   id: string;
   timestamp: string;
+  localDate?: string;
+  localTime?: string;
+  timezoneOffsetMinutes?: number;
   volumeMl: number;
   drinkType: DrinkType;
   hasCaffeine: boolean;
@@ -23,6 +26,9 @@ export interface FluidEvent {
 export interface VoidEvent {
   id: string;
   timestamp: string;
+  localDate?: string;
+  localTime?: string;
+  timezoneOffsetMinutes?: number;
   volumeKind: VoidVolumeKind;
   volumeMl?: number;
   urgency0to5: number;
@@ -42,6 +48,8 @@ export interface VoidEvent {
 export interface DailyReview {
   date: string;
   sleepHours?: number;
+  sleepStartTime?: string;
+  sleepEndTime?: string;
   stress0to10?: number;
   sittingHours?: number;
   exerciseLevel?: ExerciseLevel;

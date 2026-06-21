@@ -64,9 +64,49 @@ export function dateTimeLocalToIso(localValue: string): string {
   return new Date(localValue).toISOString();
 }
 
+export function captureDateTimeLocal(localValue: string): {
+  timestamp: string;
+  localDate: string;
+  localTime: string;
+  timezoneOffsetMinutes: number;
+} {
+  const date = new Date(localValue);
+  return {
+    timestamp: date.toISOString(),
+    localDate: localValue.slice(0, 10),
+    localTime: localValue.slice(11, 16),
+    timezoneOffsetMinutes: date.getTimezoneOffset(),
+  };
+}
+
+export function eventDateTimeLocalValue(event: { timestamp: string; localDate?: string; localTime?: string }): string {
+  if (event.localDate && event.localTime && isValidTimeString(event.localTime)) {
+    return `${event.localDate}T${event.localTime}`;
+  }
+  return dateTimeLocalValue(event.timestamp);
+}
+
+export function getEventLocalDate(event: { timestamp: string; localDate?: string }): string {
+  return event.localDate || toLocalDate(event.timestamp);
+}
+
+export function getEventLocalTime(event: { timestamp: string; localTime?: string }): string {
+  return event.localTime && isValidTimeString(event.localTime) ? event.localTime : formatTime(event.timestamp);
+}
+
+export function isValidTimeString(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
 export function timeToMinutes(value: string): number {
+  if (!isValidTimeString(value)) return Number.NaN;
   const [hours, minutes] = value.split(':').map(Number);
   return hours * 60 + minutes;
+}
+
+export function minutesFromEvent(event: { timestamp: string; localTime?: string }): number {
+  if (event.localTime && isValidTimeString(event.localTime)) return timeToMinutes(event.localTime);
+  return minutesFromTimestamp(event.timestamp);
 }
 
 export function minutesFromTimestamp(iso: string): number {
@@ -78,6 +118,7 @@ export function isMinuteInWindow(minute: number, start: string, end: string): bo
   const startMinute = timeToMinutes(start);
   const endMinute = timeToMinutes(end);
 
+  if (!Number.isFinite(minute) || !Number.isFinite(startMinute) || !Number.isFinite(endMinute)) return false;
   if (startMinute === endMinute) return false;
   if (startMinute < endMinute) return minute >= startMinute && minute < endMinute;
   return minute >= startMinute || minute < endMinute;

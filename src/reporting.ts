@@ -14,11 +14,12 @@ import {
   enumerateDates,
   formatDateLong,
   formatDateShort,
-  formatTime,
+  getEventLocalDate,
+  getEventLocalTime,
   isMinuteInWindow,
+  isValidTimeString,
   minutesBetween,
-  minutesFromTimestamp,
-  toLocalDate,
+  minutesFromEvent,
 } from './dateUtils';
 
 export interface DaySummary {
@@ -60,6 +61,11 @@ export interface ReportSummary {
   discomfortCount: number;
   streamFlagCount: number;
   triggerDays: Record<string, string[]>;
+  reviewCoverage: {
+    completedDays: number;
+    missingDates: string[];
+  };
+  reviewContextDays: Record<string, string[]>;
   doctorSummaryMarkdown: string;
 }
 
@@ -75,16 +81,21 @@ export function isSymptomVoid(event: VoidEvent): boolean {
   );
 }
 
-export function isNightVoid(event: VoidEvent, settings: Settings): boolean {
-  return isMinuteInWindow(
-    minutesFromTimestamp(event.timestamp),
-    settings.nightWindowStart,
-    settings.nightWindowEnd,
+export function isNightVoid(event: VoidEvent, settings: Settings, review?: DailyReview): boolean {
+  const hasSleepWindow = Boolean(
+    review?.sleepStartTime &&
+      review.sleepEndTime &&
+      isValidTimeString(review.sleepStartTime) &&
+      isValidTimeString(review.sleepEndTime),
   );
+  const start = hasSleepWindow && review?.sleepStartTime ? review.sleepStartTime : settings.nightWindowStart;
+  const end = hasSleepWindow && review?.sleepEndTime ? review.sleepEndTime : settings.nightWindowEnd;
+
+  return isMinuteInWindow(minutesFromEvent(event), start, end);
 }
 
 export function eventsForDate<T extends { timestamp: string }>(events: T[], date: string): T[] {
-  return events.filter((event) => toLocalDate(event.timestamp) === date);
+  return events.filter((event) => getEventLocalDate(event) === date);
 }
 
 export function getDaySummary(
@@ -104,7 +115,7 @@ export function getDaySummary(
     fluidMl: sum(dayFluids.map((event) => event.volumeMl)),
     fluidCount: dayFluids.length,
     voidCount: dayVoids.length,
-    nightVoidCount: dayVoids.filter((event) => isNightVoid(event, settings)).length,
+    nightVoidCount: dayVoids.filter((event) => isNightVoid(event, settings, review)).length,
     symptomVoidCount: dayVoids.filter(isSymptomVoid).length,
     hasData: dayFluids.length > 0 || dayVoids.length > 0 || Boolean(review?.closedAt),
     hasReview: Boolean(review?.closedAt),
@@ -125,8 +136,8 @@ export function buildReport(
 ): ReportSummary {
   const dates = enumerateDates(startDate, endDate);
   const reviewsByDate = new Map(reviews.map((review) => [review.date, review]));
-  const periodFluids = fluids.filter((event) => inDateRange(toLocalDate(event.timestamp), startDate, endDate));
-  const periodVoids = voids.filter((event) => inDateRange(toLocalDate(event.timestamp), startDate, endDate));
+  const periodFluids = fluids.filter((event) => inDateRange(getEventLocalDate(event), startDate, endDate));
+  const periodVoids = voids.filter((event) => inDateRange(getEventLocalDate(event), startDate, endDate));
   const daySummaries = dates.map((date) =>
     getDaySummary(date, periodFluids, periodVoids, reviewsByDate.get(date), settings),
   );
@@ -136,6 +147,7 @@ export function buildReport(
   const measuredVoids = periodVoids.filter((event) => event.volumeKind === 'measured' && event.volumeMl);
   const unmeasuredUrineCount = periodVoids.length - measuredVoids.length;
   const triggerDays = collectTriggerDays(dates, periodFluids, reviewsByDate);
+  const reviewContextDays = collectReviewContextDays(dates, reviewsByDate);
 
   const summaryWithoutMarkdown: Omit<ReportSummary, 'doctorSummaryMarkdown'> = {
     startDate,
@@ -163,6 +175,11 @@ export function buildReport(
       (event) => event.streamWeak || event.intermittentStream || event.hesitancy,
     ).length,
     triggerDays,
+    reviewCoverage: {
+      completedDays: daySummaries.filter((day) => day.hasReview).length,
+      missingDates: daySummaries.filter((day) => !day.hasReview).map((day) => day.date),
+    },
+    reviewContextDays,
   };
 
   return {
@@ -180,6 +197,9 @@ export function buildDoctorSummaryMarkdown(summary: Omit<ReportSummary, 'doctorS
   const triggerLines = Object.entries(summary.triggerDays)
     .filter(([, flags]) => flags.length > 0)
     .map(([date, flags]) => `- ${formatDateShort(date)}: ${flags.join(', ')}`);
+  const reviewContextLines = Object.entries(summary.reviewContextDays)
+    .filter(([, details]) => details.length > 0)
+    .map(([date, details]) => `- ${formatDateShort(date)}: ${details.join('; ')}`);
 
   return [
     '# Дневник жидкости и мочеиспусканий',
@@ -211,6 +231,15 @@ export function buildDoctorSummaryMarkdown(summary: Omit<ReportSummary, 'doctorS
     '',
     '## Возможные совпадения по дням',
     triggerLines.length ? triggerLines.join('\n') : '- не отмечены в выбранный период',
+    '',
+    '## Вечерние обзоры',
+    `- Заполнено: ${summary.reviewCoverage.completedDays} из ${summary.days.length}`,
+    summary.reviewCoverage.missingDates.length
+      ? `- Без обзора: ${summary.reviewCoverage.missingDates.map(formatDateShort).join(', ')}`
+      : '- Без обзора: нет',
+    '',
+    '## Контекст из вечерних обзоров',
+    reviewContextLines.length ? reviewContextLines.join('\n') : '- нет заполненного контекста в выбранный период',
     '',
     '## Дни без данных',
     summary.daysWithoutData > 0
@@ -250,6 +279,8 @@ export function buildFluidCsv(events: FluidEvent[]): string {
       'id',
       'timestamp',
       'localDate',
+      'localTime',
+      'timezoneOffsetMinutes',
       'volumeMl',
       'drinkType',
       'hasCaffeine',
@@ -264,7 +295,9 @@ export function buildFluidCsv(events: FluidEvent[]): string {
       .map((event) => [
         event.id,
         event.timestamp,
-        toLocalDate(event.timestamp),
+        getEventLocalDate(event),
+        getEventLocalTime(event),
+        event.timezoneOffsetMinutes ?? '',
         event.volumeMl,
         event.drinkType,
         event.hasCaffeine,
@@ -282,6 +315,8 @@ export function buildVoidCsv(events: VoidEvent[]): string {
       'id',
       'timestamp',
       'localDate',
+      'localTime',
+      'timezoneOffsetMinutes',
       'volumeKind',
       'volumeMl',
       'urgency0to5',
@@ -303,7 +338,9 @@ export function buildVoidCsv(events: VoidEvent[]): string {
       .map((event) => [
         event.id,
         event.timestamp,
-        toLocalDate(event.timestamp),
+        getEventLocalDate(event),
+        getEventLocalTime(event),
+        event.timezoneOffsetMinutes ?? '',
         event.volumeKind,
         event.volumeMl ?? '',
         event.urgency0to5,
@@ -327,6 +364,8 @@ export function buildReviewsCsv(events: DailyReview[]): string {
     [
       'date',
       'sleepHours',
+      'sleepStartTime',
+      'sleepEndTime',
       'stress0to10',
       'sittingHours',
       'exerciseLevel',
@@ -345,6 +384,8 @@ export function buildReviewsCsv(events: DailyReview[]): string {
       .map((review) => [
         review.date,
         review.sleepHours ?? '',
+        review.sleepStartTime ?? '',
+        review.sleepEndTime ?? '',
         review.stress0to10 ?? '',
         review.sittingHours ?? '',
         review.exerciseLevel ?? '',
@@ -357,6 +398,185 @@ export function buildReviewsCsv(events: DailyReview[]): string {
         review.closedAt ?? '',
         review.updatedAt,
       ]),
+  );
+}
+
+export function buildDiaryCsv(fluids: FluidEvent[], voids: VoidEvent[], reviews: DailyReview[]): string {
+  const headers = [
+    'recordType',
+    'id',
+    'date',
+    'time',
+    'timestamp',
+    'timezoneOffsetMinutes',
+    'fluidVolumeMl',
+    'drinkType',
+    'hasCaffeine',
+    'hasAlcohol',
+    'voidVolumeKind',
+    'voidVolumeMl',
+    'urgency0to5',
+    'incompleteEmptying',
+    'burning',
+    'discomfort',
+    'painScore0to10',
+    'discomfortLocations',
+    'streamWeak',
+    'intermittentStream',
+    'hesitancy',
+    'sleepHours',
+    'sleepStartTime',
+    'sleepEndTime',
+    'stress0to10',
+    'sittingHours',
+    'exerciseLevel',
+    'bowelStatus',
+    'straining',
+    'ejaculation',
+    'postEjaculationPain',
+    'medicationsNote',
+    'note',
+    'createdAt',
+    'updatedAt',
+  ];
+  const rows: Array<{ sortKey: string; values: Array<string | number | boolean> }> = [];
+
+  for (const event of fluids) {
+    const date = getEventLocalDate(event);
+    const time = getEventLocalTime(event);
+    rows.push({
+      sortKey: `${date}T${time}:00-fluid-${event.id}`,
+      values: [
+        'fluid',
+        event.id,
+        date,
+        time,
+        event.timestamp,
+        event.timezoneOffsetMinutes ?? '',
+        event.volumeMl,
+        event.drinkType,
+        event.hasCaffeine,
+        event.hasAlcohol,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        event.note ?? '',
+        event.createdAt,
+        event.updatedAt,
+      ],
+    });
+  }
+
+  for (const event of voids) {
+    const date = getEventLocalDate(event);
+    const time = getEventLocalTime(event);
+    rows.push({
+      sortKey: `${date}T${time}:00-void-${event.id}`,
+      values: [
+        'void',
+        event.id,
+        date,
+        time,
+        event.timestamp,
+        event.timezoneOffsetMinutes ?? '',
+        '',
+        '',
+        '',
+        '',
+        event.volumeKind,
+        event.volumeMl ?? '',
+        event.urgency0to5,
+        event.incompleteEmptying,
+        Boolean(event.burning),
+        Boolean(event.discomfort),
+        event.painScore0to10 ?? '',
+        (event.discomfortLocations ?? []).join('|'),
+        Boolean(event.streamWeak),
+        Boolean(event.intermittentStream),
+        Boolean(event.hesitancy),
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        event.note ?? '',
+        event.createdAt,
+        event.updatedAt,
+      ],
+    });
+  }
+
+  for (const review of reviews) {
+    rows.push({
+      sortKey: `${review.date}T23:59:59-review`,
+      values: [
+        'dailyReview',
+        '',
+        review.date,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        review.sleepHours ?? '',
+        review.sleepStartTime ?? '',
+        review.sleepEndTime ?? '',
+        review.stress0to10 ?? '',
+        review.sittingHours ?? '',
+        review.exerciseLevel ?? '',
+        review.bowelStatus ?? '',
+        Boolean(review.straining),
+        Boolean(review.ejaculation),
+        Boolean(review.postEjaculationPain),
+        review.medicationsNote ?? '',
+        review.dayNote ?? '',
+        review.closedAt ?? '',
+        review.updatedAt,
+      ],
+    });
+  }
+
+  return toCsv(
+    headers,
+    rows.sort((left, right) => left.sortKey.localeCompare(right.sortKey)).map((row) => row.values),
   );
 }
 
@@ -410,6 +630,15 @@ function collectTriggerDays(
         (flag) => !['срочность 3+', 'жжение', 'дискомфорт', 'струя/старт'].includes(flag),
       );
       return [date, flags];
+    }),
+  );
+}
+
+function collectReviewContextDays(dates: string[], reviewsByDate: Map<string, DailyReview>): Record<string, string[]> {
+  return Object.fromEntries(
+    dates.map((date) => {
+      const review = reviewsByDate.get(date);
+      return [date, review?.closedAt ? describeReview(review) : []];
     }),
   );
 }
@@ -500,6 +729,7 @@ export function describeVoid(event: VoidEvent): string {
 export function describeReview(review: DailyReview): string[] {
   return [
     review.sleepHours !== undefined ? `сон ${review.sleepHours} ч` : '',
+    review.sleepStartTime && review.sleepEndTime ? `сон с ${review.sleepStartTime} до ${review.sleepEndTime}` : '',
     review.stress0to10 !== undefined ? `стресс ${review.stress0to10}/10` : '',
     review.sittingHours !== undefined ? `сидение ${review.sittingHours} ч` : '',
     review.exerciseLevel ? `тренировка: ${EXERCISE_LABELS[review.exerciseLevel]}` : '',
@@ -507,6 +737,8 @@ export function describeReview(review: DailyReview): string[] {
     review.straining ? 'натуживание' : '',
     review.ejaculation ? 'секс/эякуляция' : '',
     review.postEjaculationPain ? 'боль после эякуляции' : '',
+    review.medicationsNote ? `лекарства/БАДы/НПВС: ${review.medicationsNote}` : '',
+    review.dayNote ? `заметка дня: ${review.dayNote}` : '',
   ].filter(Boolean);
 }
 
@@ -514,6 +746,6 @@ export function describeDiscomfortLocations(event: VoidEvent): string {
   return (event.discomfortLocations ?? []).map((location) => DISCOMFORT_LABELS[location]).join(', ');
 }
 
-export function formatEventTime(iso: string): string {
-  return formatTime(iso);
+export function formatEventTime(event: { timestamp: string; localTime?: string }): string {
+  return getEventLocalTime(event);
 }

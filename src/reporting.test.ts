@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildReport, getDaySummary, isSymptomVoid } from './reporting';
-import { DEFAULT_SETTINGS, FluidEvent, VoidEvent } from './types';
+import { buildDiaryCsv, buildReport, getDaySummary, isSymptomVoid } from './reporting';
+import { DailyReview, DEFAULT_SETTINGS, FluidEvent, VoidEvent } from './types';
 
 const settings = DEFAULT_SETTINGS;
 
@@ -60,6 +60,41 @@ describe('reporting calculations', () => {
     const report = buildReport('2026-06-21', '2026-06-22', [], events, [], customSettings);
 
     expect(report.totalNightVoids).toBe(2);
+  });
+
+  it('uses daily sleep timing for night voids when a review has a sleep window', () => {
+    const review: DailyReview = {
+      date: '2026-06-22',
+      sleepStartTime: '23:00',
+      sleepEndTime: '08:00',
+      closedAt: '2026-06-22T20:00:00.000Z',
+      updatedAt: '2026-06-22T20:00:00.000Z',
+    };
+    const events = [voidEvent(localIso(2026, 6, 22, 7, 30)), voidEvent(localIso(2026, 6, 22, 8, 30))];
+
+    const summary = getDaySummary('2026-06-22', [], events, review, settings);
+
+    expect(summary.nightVoidCount).toBe(1);
+  });
+
+  it('groups events by their stored local date when available', () => {
+    const report = buildReport(
+      '2026-06-22',
+      '2026-06-22',
+      [],
+      [
+        voidEvent('2026-06-21T22:30:00.000Z', {
+          localDate: '2026-06-22',
+          localTime: '01:30',
+          timezoneOffsetMinutes: -180,
+        }),
+      ],
+      [],
+      settings,
+    );
+
+    expect(report.totalVoids).toBe(1);
+    expect(report.days[0].voidCount).toBe(1);
   });
 
   it('flags urgency 3 but not urgency 2 as symptom events', () => {
@@ -122,6 +157,59 @@ describe('reporting calculations', () => {
     );
 
     expect(report.doctorSummaryMarkdown).toContain('Возможные совпадения по дням');
+    expect(report.doctorSummaryMarkdown).toContain('Вечерние обзоры');
     expect(report.doctorSummaryMarkdown).not.toContain('причин');
+  });
+
+  it('shows review coverage and review context in the doctor summary', () => {
+    const report = buildReport(
+      '2026-06-21',
+      '2026-06-22',
+      [],
+      [],
+      [
+        {
+          date: '2026-06-21',
+          sleepHours: 7,
+          sleepStartTime: '23:30',
+          sleepEndTime: '07:00',
+          stress0to10: 4,
+          medicationsNote: 'ибупрофен',
+          dayNote: 'долгая поездка',
+          closedAt: '2026-06-21T20:00:00.000Z',
+          updatedAt: '2026-06-21T20:00:00.000Z',
+        },
+      ],
+      settings,
+    );
+
+    expect(report.reviewCoverage.completedDays).toBe(1);
+    expect(report.reviewCoverage.missingDates).toEqual(['2026-06-22']);
+    expect(report.doctorSummaryMarkdown).toContain('Заполнено: 1 из 2');
+    expect(report.doctorSummaryMarkdown).toContain('сон с 23:30 до 07:00');
+    expect(report.doctorSummaryMarkdown).toContain('лекарства/БАДы/НПВС: ибупрофен');
+    expect(report.doctorSummaryMarkdown).toContain('Без обзора: 22.06');
+  });
+
+  it('builds one combined csv with all record types and local time fields', () => {
+    const csv = buildDiaryCsv(
+      [fluid(localIso(2026, 6, 21, 8), { localDate: '2026-06-21', localTime: '08:00' })],
+      [voidEvent(localIso(2026, 6, 21, 9), { localDate: '2026-06-21', localTime: '09:00' })],
+      [
+        {
+          date: '2026-06-21',
+          sleepStartTime: '23:00',
+          sleepEndTime: '07:00',
+          closedAt: '2026-06-21T20:00:00.000Z',
+          updatedAt: '2026-06-21T20:00:00.000Z',
+        },
+      ],
+    );
+
+    expect(csv).toContain('recordType,id,date,time,timestamp,timezoneOffsetMinutes');
+    expect(csv).toContain('fluid,');
+    expect(csv).toContain('void,');
+    expect(csv).toContain('dailyReview');
+    expect(csv).toContain('23:00,07:00');
   });
 });
