@@ -715,10 +715,10 @@ export function describeVoid(event: VoidEvent): string {
       ? `${event.volumeMl} мл`
       : VOLUME_KIND_LABELS[event.volumeKind];
   const flags = [
-    event.incompleteEmptying ? 'неполное опорожнение' : '',
+    event.incompleteEmptying ? 'незавершенность' : '',
     event.burning ? 'жжение' : '',
     event.discomfort ? `дискомфорт${event.painScore0to10 !== undefined ? ` ${event.painScore0to10}/10` : ''}` : '',
-    event.streamWeak ? 'слабая струя' : '',
+    event.streamWeak ? 'слабый поток' : '',
     event.intermittentStream ? 'прерывисто' : '',
     event.hesitancy ? 'трудный старт' : '',
   ].filter(Boolean);

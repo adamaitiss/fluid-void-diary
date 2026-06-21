@@ -1,19 +1,20 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
+  Circle,
+  CircleDot,
   ClipboardList,
+  Clock3,
   Download,
-  Droplets,
   Edit3,
   FileText,
-  Moon,
   Plus,
   Settings as SettingsIcon,
   Trash2,
-  Waves,
   X,
 } from 'lucide-react';
 import {
@@ -250,7 +251,7 @@ function App() {
   }
 
   async function handleDeleteFluid(event: FluidEvent) {
-    if (!window.confirm('Удалить эту запись о жидкости?')) return;
+    if (!window.confirm('Удалить эту запись?')) return;
     try {
       await deleteFluidEvent(event.id);
       setFluids(fluids.filter((item) => item.id !== event.id));
@@ -261,7 +262,7 @@ function App() {
   }
 
   async function handleDeleteVoid(event: VoidEvent) {
-    if (!window.confirm('Удалить эту запись о мочеиспускании?')) return;
+    if (!window.confirm('Удалить эту запись?')) return;
     try {
       await deleteVoidEvent(event.id);
       setVoids(voids.filter((item) => item.id !== event.id));
@@ -396,14 +397,14 @@ function App() {
       )}
 
       {sheet?.kind === 'fluid' && (
-        <Sheet title={sheet.event ? 'Изменить жидкость' : 'Добавить жидкость'} onClose={() => setSheet(undefined)}>
+        <Sheet title={sheet.event ? 'Изменить прием' : 'Добавить прием'} onClose={() => setSheet(undefined)}>
           <FluidForm event={sheet.event} settings={settings} onSubmit={handleSaveFluid} />
         </Sheet>
       )}
 
       {sheet?.kind === 'void' && (
         <Sheet
-          title={sheet.event ? 'Изменить мочеиспускание' : 'Добавить мочеиспускание'}
+          title={sheet.event ? 'Изменить событие' : 'Добавить событие'}
           onClose={() => setSheet(undefined)}
         >
           <VoidForm event={sheet.event} onSubmit={handleSaveVoid} />
@@ -500,9 +501,9 @@ function TodayView({
       </header>
 
       <div className="summary-grid">
-        <Metric icon={<Waves />} label="Мочеиспусканий" value={summary.voidCount || '0'} />
-        <Metric icon={<Moon />} label="Ночью" value={summary.nightVoidCount || '0'} />
-        <Metric icon={<Droplets />} label="Выпито" value={`${summary.fluidMl} мл`} />
+        <Metric icon={<Activity />} label="Событий" value={summary.voidCount || '0'} />
+        <Metric icon={<Clock3 />} label="Ночь" value={summary.nightVoidCount || '0'} />
+        <Metric icon={<Circle />} label="Итого" value={`${summary.fluidMl} мл`} />
         <Metric
           icon={<CalendarDays />}
           label="Интервал"
@@ -512,25 +513,25 @@ function TodayView({
 
       <div className="last-event-row">
         <span>
-          Последняя жидкость:{' '}
+          Последний прием:{' '}
           <strong>
             {summary.lastFluid ? `${formatEventTime(summary.lastFluid)} · ${summary.lastFluid.volumeMl} мл` : 'нет'}
           </strong>
         </span>
         <span>
-          Последнее мочеиспускание:{' '}
+          Последнее событие:{' '}
           <strong>{summary.lastVoid ? `${formatEventTime(summary.lastVoid)} · ${describeVoid(summary.lastVoid)}` : 'нет'}</strong>
         </span>
       </div>
 
       <div className="quick-actions" aria-label="Быстрые действия">
         <button className="primary-action fluid" type="button" onClick={onAddFluid}>
-          <Droplets size={22} />
-          <span>Выпил</span>
+          <Circle size={22} />
+          <span>Прием</span>
         </button>
         <button className="primary-action void" type="button" onClick={onAddVoid}>
-          <Waves size={22} />
-          <span>Помочился</span>
+          <CircleDot size={22} />
+          <span>Событие</span>
         </button>
       </div>
 
@@ -555,7 +556,7 @@ function TodayView({
         {timeline.length === 0 ? (
           <EmptyState
             title="Пока нет записей"
-            text="Добавьте жидкость или мочеиспускание. Пропущенные записи можно спокойно внести позже."
+            text="Добавьте прием или событие. Пропущенные записи можно спокойно внести позже."
           />
         ) : (
           <div className="timeline">
@@ -563,9 +564,9 @@ function TodayView({
               item.type === 'fluid' ? (
                 <TimelineRow
                   key={`fluid-${item.event.id}`}
-                  icon={<Droplets />}
+                  icon={<Circle />}
                   time={formatEventTime(item.event)}
-                  title="Жидкость"
+                  title="Прием"
                   detail={describeFluid(item.event)}
                   note={item.event.note}
                   onEdit={() => onEditFluid(item.event)}
@@ -574,9 +575,9 @@ function TodayView({
               ) : (
                 <TimelineRow
                   key={`void-${item.event.id}`}
-                  icon={<Waves />}
+                  icon={<CircleDot />}
                   time={formatEventTime(item.event)}
-                  title="Мочеиспускание"
+                  title="Событие"
                   detail={describeVoid(item.event)}
                   note={[describeDiscomfortLocations(item.event), item.event.note].filter(Boolean).join(' · ')}
                   highlighted={isSymptomVoid(item.event)}
@@ -665,14 +666,14 @@ function WeekView({
         <>
           <div className="summary-grid">
             <Metric icon={<CalendarDays />} label="Дней с данными" value={`${report.daysWithData}/${report.days.length}`} />
-            <Metric icon={<Waves />} label="В среднем" value={report.averageVoidsPerDataDay ?? 'нет'} />
-            <Metric icon={<Moon />} label="Ночью всего" value={report.totalNightVoids} />
-            <Metric icon={<Droplets />} label="Жидкость" value={`${report.totalFluidMl} мл`} />
+            <Metric icon={<Activity />} label="В среднем" value={report.averageVoidsPerDataDay ?? 'нет'} />
+            <Metric icon={<Clock3 />} label="Ночью всего" value={report.totalNightVoids} />
+            <Metric icon={<Circle />} label="Итого" value={`${report.totalFluidMl} мл`} />
           </div>
 
           <section className="section-block">
             <h2>Частота по дням</h2>
-            <div className="bar-chart" aria-label="Мочеиспускания по дням">
+            <div className="bar-chart" aria-label="События по дням">
               {report.days.map((day) => (
                 <div className="bar-day" key={day.date}>
                   <span className="bar-value">{day.voidCount}</span>
@@ -691,17 +692,17 @@ function WeekView({
                 </span>
               ))}
             </div>
-            <p className="subtle">Отдельная строка показывает ночные мочеиспускания по настроенному окну.</p>
+            <p className="subtle">Отдельная строка показывает ночные события по настроенному окну.</p>
           </section>
 
           <section className="section-block">
             <h2>Симптомы и объемы</h2>
             <div className="fact-list">
               <Fact label="Срочность 3+" value={report.urgency3PlusCount} />
-              <Fact label="Неполное опорожнение" value={report.incompleteEmptyingCount} />
+              <Fact label="Незавершенность" value={report.incompleteEmptyingCount} />
               <Fact label="Жжение/резь" value={report.burningCount} />
               <Fact label="Боль/дискомфорт" value={report.discomfortCount} />
-              <Fact label="Точные объемы мочи" value={report.measuredUrineCount} />
+              <Fact label="Точные объемы" value={report.measuredUrineCount} />
               <Fact label="Без точного объема" value={report.unmeasuredUrineCount} />
             </div>
           </section>
@@ -716,7 +717,7 @@ function WeekView({
                     <div>
                       <strong>{formatDateShort(day.date)}</strong>
                       <span>
-                        {day.hasData ? `${day.voidCount} моч., ${day.fluidMl} мл` : 'нет данных'} ·{' '}
+                        {day.hasData ? `${day.voidCount} соб., ${day.fluidMl} мл` : 'нет данных'} ·{' '}
                         {day.hasReview ? 'обзор заполнен' : 'без обзора'}
                       </span>
                     </div>
@@ -816,7 +817,7 @@ function SettingsView({ settings, canExport, onSave, onExportSummary, onExportCs
       <form className="section-block settings-form" onSubmit={submit}>
         <h2>Быстрый ввод</h2>
         <label>
-          Быстрые объемы жидкости, мл
+          Быстрые объемы, мл
           <input value={quickVolumes} onChange={(event) => setQuickVolumes(event.target.value)} inputMode="numeric" />
         </label>
         <div className="date-range">
@@ -953,7 +954,7 @@ function FluidForm({
       </div>
 
       <label>
-        Тип напитка
+        Тип
         <select value={drinkType} onChange={(event) => chooseDrink(event.target.value as DrinkType)}>
           {drinkTypes.map((type) => (
             <option key={type} value={type}>
@@ -1092,8 +1093,8 @@ function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: Vo
       </label>
 
       <div>
-        <span className="field-label">Срочность позыва</span>
-        <div className="choice-grid urgency-grid" aria-label="Срочность позыва">
+        <span className="field-label">Срочность</span>
+        <div className="choice-grid urgency-grid" aria-label="Срочность">
           {[0, 1, 2, 3, 4, 5].map((value) => (
             <button
               className={urgency === value ? 'selected' : ''}
@@ -1113,7 +1114,7 @@ function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: Vo
       </div>
 
       <div>
-        <span className="field-label">Неполное опорожнение</span>
+        <span className="field-label">Незавершенность</span>
         <div className="segmented two">
           <button className={!incomplete ? 'selected' : ''} type="button" onClick={() => setIncomplete(false)}>
             Нет
@@ -1158,8 +1159,8 @@ function VoidForm({ event, onSubmit }: { event?: VoidEvent; onSubmit: (value: Vo
             </div>
           </>
         )}
-        <Toggle checked={streamWeak} onChange={setStreamWeak} label="Слабая струя" />
-        <Toggle checked={intermittentStream} onChange={setIntermittentStream} label="Прерывистая струя" />
+        <Toggle checked={streamWeak} onChange={setStreamWeak} label="Слабый поток" />
+        <Toggle checked={intermittentStream} onChange={setIntermittentStream} label="Прерывисто" />
         <Toggle checked={hesitancy} onChange={setHesitancy} label="Трудно начать" />
         <label>
           Заметка
@@ -1459,8 +1460,8 @@ function LoadingState() {
   return (
     <section className="screen">
       <div className="empty-state">
-        <Droplets size={24} />
-        <strong>Загружаем дневник</strong>
+        <ClipboardList size={24} />
+        <strong>Загружаем Tracker</strong>
         <p>Данные остаются на устройстве.</p>
       </div>
     </section>

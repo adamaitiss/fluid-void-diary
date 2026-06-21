@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fluid-void-diary-v3';
+const CACHE_NAME = 'fluid-void-diary-v4';
 
 const scopeUrl = new URL(self.registration.scope);
 const BASE = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : `${scopeUrl.pathname}/`;

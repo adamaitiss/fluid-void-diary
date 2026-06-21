@@ -17,14 +17,14 @@ async function resetDiary(page: Page) {
 }
 
 async function addFluid(page: Page, volume = '300') {
-  await page.getByRole('button', { name: 'Выпил' }).click();
+  await page.getByRole('button', { name: 'Прием' }).click();
   await page.getByLabel('Объем, мл').fill(volume);
   await page.getByRole('button', { name: 'Сохранить' }).click();
   await expect(page.getByText(`${volume} мл, вода`)).toBeVisible();
 }
 
 async function addVoid(page: Page, options: { urgency?: number; exactMl?: string; details?: boolean } = {}) {
-  await page.getByRole('button', { name: 'Помочился' }).click();
+  await page.getByRole('button', { name: 'Событие' }).click();
   if (options.exactMl) await page.getByLabel('Точный объем, мл').fill(options.exactMl);
   if (options.urgency !== undefined) {
     await page.getByRole('button', { name: `Срочность ${options.urgency}` }).click();
@@ -32,7 +32,7 @@ async function addVoid(page: Page, options: { urgency?: number; exactMl?: string
   if (options.details) {
     await page.getByRole('button', { name: 'Подробнее' }).click();
     await page.getByRole('button', { name: 'Жжение/резь' }).click();
-    await page.getByRole('button', { name: 'Слабая струя' }).click();
+    await page.getByRole('button', { name: 'Слабый поток' }).click();
   }
   await page.getByRole('button', { name: 'Сохранить' }).click();
 }
@@ -65,7 +65,7 @@ test('primary diary workflow, report language, and export', async ({ page }, tes
 
   await page.getByRole('button', { name: 'Неделя' }).click();
   await expect(page.getByRole('heading', { name: 'Возможные совпадения по дням' })).toBeVisible();
-  await expect(page.locator('.fact').filter({ hasText: 'Точные объемы мочи' })).toBeVisible();
+  await expect(page.locator('.fact').filter({ hasText: 'Точные объемы' })).toBeVisible();
   await expect(page.locator('.fact').filter({ hasText: 'Без точного объема' })).toBeVisible();
   await expect(page.locator('.doctor-summary')).toContainText('Данные являются дневником наблюдений');
   await expect(page.locator('.doctor-summary')).toContainText('Вечерние обзоры');
@@ -148,7 +148,7 @@ test('events can be edited and deleted', async ({ page }) => {
   const rows = page.locator('.timeline-row');
   await expect(rows).toHaveCount(2);
 
-  const fluidRow = rows.filter({ hasText: 'Жидкость' });
+  const fluidRow = rows.filter({ hasText: 'Прием' });
   await fluidRow.getByRole('button', { name: 'Редактировать' }).click();
   await page.getByLabel('Объем, мл').fill('500');
   await page.getByRole('button', { name: 'Сохранить' }).click();
@@ -156,7 +156,7 @@ test('events can be edited and deleted', async ({ page }) => {
   await expect(page.locator('.metric strong').filter({ hasText: '500 мл' })).toHaveCount(1);
 
   page.once('dialog', (dialog) => dialog.accept());
-  await rows.filter({ hasText: 'Мочеиспускание' }).getByRole('button', { name: 'Удалить' }).click();
+  await rows.filter({ hasText: 'Событие' }).getByRole('button', { name: 'Удалить' }).click();
   await expect(rows).toHaveCount(1);
   await expect(page.locator('.metric strong')).toHaveText(['0', '0', '500 мл', 'нет данных']);
 });
@@ -171,7 +171,7 @@ test('invalid review and settings values are blocked', async ({ page }) => {
   await page.getByRole('button', { name: 'Закрыть' }).click();
 
   await page.getByRole('button', { name: 'Настройки' }).click();
-  await page.getByLabel('Быстрые объемы жидкости, мл').fill('100, abc');
+  await page.getByLabel('Быстрые объемы, мл').fill('100, abc');
   await page.getByRole('button', { name: 'Сохранить настройки' }).click();
   await expect(page.getByText('Быстрые объемы должны быть числами от 1 мл')).toBeVisible();
 });
@@ -215,7 +215,7 @@ test('live app reloads offline after first load', async ({ page, context }, test
 
   await context.setOffline(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('button', { name: 'Выпил' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Прием' })).toBeVisible();
   await expect(page.getByText('200 мл, вода')).toBeVisible();
   await context.setOffline(false);
 });
